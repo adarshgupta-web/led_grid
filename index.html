@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LED Grid</title>
+<style>
+:root{--bg:#12151c;--sf:#1b2030;--ln:#2c3347;--tx:#e8ebf3;--mu:#8a93aa;--ac:#ffb03b}
+*{box-sizing:border-box}
+body{margin:0 auto;padding:14px;max-width:560px;background:var(--bg);color:var(--tx);font:15px/1.4 "Trebuchet MS",system-ui,sans-serif}
+h1{font-size:22px;margin:0 0 4px}
+h2{font-size:16px;margin:0 0 8px;font-weight:600}
+section{background:var(--sf);border:1px solid var(--ln);border-radius:12px;padding:14px;margin:12px 0}
+button{font:inherit;color:var(--tx);background:#2a3148;border:1px solid var(--ln);border-radius:8px;padding:9px 12px;margin:3px;cursor:pointer;touch-action:manipulation}
+button:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+button.on{background:var(--ac);color:#1a1200;border-color:var(--ac);font-weight:700}
+label{display:flex;align-items:center;gap:10px;margin:8px 0;color:var(--mu)}
+label input[type=range]{flex:1}
+#st{color:var(--mu);margin:0 0 8px}
+#pv{display:flex;gap:5px;align-items:flex-end;height:90px;margin:18px 0 8px;position:relative}
+#pv i{flex:1;background:var(--ac);border-radius:3px 3px 0 0;height:2%}
+#bt{width:12px;height:12px;border-radius:50%;background:#333;position:absolute;right:0;top:-16px}
+#bt.h{background:#ff5a4d}
+#grid{display:grid;grid-template-columns:repeat(8,1fr);gap:5px;margin-top:10px}
+#grid button{aspect-ratio:1;margin:0;padding:0;font-size:12px;color:var(--mu);background:#232a3d}
+audio{width:100%;margin-top:6px}
+.hint{color:var(--mu);font-size:13px;margin:4px 0}
+</style></head><body>
+<h1>LED Grid</h1>
+<p id="st">Not connected</p>
+<button id="cn" class="on">Connect to LED-Grid</button>
+
+<section><h2>Music</h2>
+ <div><button id="s0" class="on">Microphone</button><button id="s1">Song file</button></div>
+ <div id="fw" hidden><input type="file" id="file" accept="audio/*"><audio id="au" controls></audio>
+  <p class="hint">Song file reads the audio directly, so it is cleaner than the microphone.</p></div>
+ <div><button id="go">Start</button></div>
+ <div id="mm"></div>
+ <div id="pv"><b id="bt"></b></div>
+ <p class="hint">Preview of exactly what is sent to the grid. Left = bass, right = treble. Red dot = beat.</p>
+ <label>Detail<input type="range" id="sens" min="25" max="60" value="43">Punch</label>
+ <label>Light delay<input type="range" id="dl" min="0" max="400" value="0"><span id="dlv">0 ms</span></label>
+</section>
+
+<section><h2>Effects</h2><div id="fx"></div></section>
+
+<section><h2>Manual</h2>
+ <label>Colour<input type="color" id="col" value="#ff0000"></label>
+ <label>Brightness<input type="range" id="br" min="1" max="255" value="80"></label>
+ <label>Speed<input type="range" id="sp" min="1" max="100" value="60"></label>
+ <button id="all1">All on</button><button id="all0">Clear</button>
+ <div id="grid"></div>
+</section>
+
+<script>
+const SVC='19b10000-e8f2-537e-4f6c-d104768a1214',CHR='19b10001-e8f2-537e-4f6c-d104768a1214';
+const T=[10,12,14,16,17,19,21,23,30,32,34,36,38,40,41,43,49,51,53,54,56,58,59,61,67,69,71,73,74,76,78,80,87,89,91,92,94,96,98,100,107,109,110,112,114,116,117,119,125,127,129,131,132,134,136,138,144,146,148,149,151,153,155,156];
+const cell=(r,c)=>T[r*8+(r%2?c:7-c)];
+const $=id=>document.getElementById(id);
+const col=()=>$('col').value.slice(1);
+const rgb=h=>[0,2,4].map(i=>parseInt(h.slice(i,i+2),16));
+let ch=null,busy=false,Q=[],mode=0,on={};
+
+/* ---------- Bluetooth ---------- */
+const setSt=t=>$('st').textContent=t;
+async function pump(){if(busy)return;busy=true;while(Q.length){const p=Q.shift();try{await ch.writeValueWithoutResponse(p)}catch(e){}}busy=false}
+function tx(a,drop){if(!ch)return;if(drop&&(busy||Q.length>1))return;Q.push(new Uint8Array(a));pump()}
+$('cn').onclick=async()=>{
+  if(!navigator.bluetooth){setSt('Web Bluetooth needs Chrome on Android (or Bluefy on iPhone), opened over https.');return}
+  try{
+    const d=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]},{namePrefix:'LED'}],optionalServices:[SVC]});
+    d.addEventListener('gattserverdisconnected',()=>{ch=null;setSt('Disconnected. Tap Connect.')});
+    setSt('Connecting...');
+    const s=await d.gatt.connect(),v=await s.getPrimaryService(SVC);
+    ch=await v.getCharacteristic(CHR);
+    setSt('Connected to '+d.name);
+    tx([66,+$('br').value]);tx([83,+$('sp').value]);tx([67,...rgb(col())]);
+  }catch(e){setSt('Not connected: '+e.message)}
+};
+
+/* ---------- Modes and manual grid ---------- */
+function mk(p,m,t){const b=document.createElement('button');b.textContent=t;b.dataset.m=m;b.onclick=()=>setMode(m);$(p).appendChild(b)}
+['Manual','Random','Rainbow','Diagonal','Wave','Snake','Row scan','Col scan','Sparkle','Ripple','Rain','Breathe','Auto'].forEach((t,i)=>mk('fx',i,t));
+mk('mm',13,'Bars + peaks');mk('mm',14,'Mirror');mk('mm',15,'Beat rings');
+function paint(l,c){const b=$('b'+l);b.style.background=c?'#'+c:'';b.style.color=c?'#000':''}
+function setMode(m){
+  mode=m;on={};T.forEach(l=>paint(l,null));tx([77,m]);
+  document.querySelectorAll('[data-m]').forEach(b=>b.classList.toggle('on',+b.dataset.m===m));
+}
+function tog(l){
+  if(mode)setMode(0);
+  const c=col(),off=on[l]===c;
+  if(off)delete on[l];else on[l]=c;
+  paint(l,off?null:c);
+  tx([76,l,...(off?[0,0,0]:rgb(c))]);
+}
+function all(v){
+  if(mode)setMode(0);
+  const c=col();
+  T.forEach(l=>{if(v){on[l]=c;paint(l,c)}else{delete on[l];paint(l,null)}});
+  tx([65,...(v?rgb(c):[0,0,0])]);
+}
+for(let r=0;r<8;r++)for(let c=0;c<8;c++){const l=cell(r,c),b=document.createElement('button');b.id='b'+l;b.textContent=l;b.onclick=()=>tog(l);$('grid').appendChild(b)}
+$('all1').onclick=()=>all(1);$('all0').onclick=()=>all(0);
+$('br').oninput=e=>tx([66,+e.target.value]);
+$('sp').oninput=e=>tx([83,+e.target.value]);
+$('col').onchange=()=>tx([67,...rgb(col())]);
+$('dl').oninput=e=>$('dlv').textContent=e.target.value+' ms';
+document.querySelector('[data-m="0"]').classList.add('on');
+
+/* ---------- Audio analysis ---------- */
+for(let i=0;i<8;i++)$('pv').appendChild(document.createElement('i'));
+const bars=[...document.querySelectorAll('#pv i')];
+let A={},run=false,src='mic',E=[],bs=0,be=0,F,pm,hi=-55,wl=null;
+const lv=new Array(8).fill(0),hist=[];
+let lastB=0,lastTx=0,beatP=0;
+
+$('s0').onclick=()=>pick('mic');$('s1').onclick=()=>pick('file');
+function pick(s){if(run)stop();src=s;$('s0').classList.toggle('on',s==='mic');$('s1').classList.toggle('on',s==='file');$('fw').hidden=s==='mic'}
+$('go').onclick=()=>run?stop():start();
+
+function stopSrc(){
+  if(A.stream){A.stream.getTracks().forEach(t=>t.stop());A.stream=null}
+  if(A.ms){try{A.ms.disconnect()}catch(e){}A.ms=null}
+  if(A.el){try{A.el.disconnect()}catch(e){}}
+  $('au').pause();
+}
+function stop(){run=false;stopSrc();if(wl){wl.release();wl=null}$('go').textContent='Start';$('go').classList.remove('on')}
+
+async function start(){
+  if(!ch){setSt('Connect to the grid first.');return}
+  try{
+    if(!A.ctx){A.ctx=new(window.AudioContext||window.webkitAudioContext)();A.an=A.ctx.createAnalyser();A.an.fftSize=2048;A.an.smoothingTimeConstant=0;
+      F=new Float32Array(A.an.frequencyBinCount);pm=new Float32Array(A.an.frequencyBinCount);
+      const bh=A.ctx.sampleRate/A.an.fftSize,top=Math.min(14000,A.ctx.sampleRate/2-200);
+      E=[];for(let k=0;k<=8;k++){let b=Math.round(40*Math.pow(top/40,k/8)/bh);if(k&&b<=E[k-1])b=E[k-1]+1;E.push(b)}
+      bs=E[0];be=Math.round(150/bh)}
+    await A.ctx.resume();
+    stopSrc();
+    if(src==='mic'){
+      A.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+      A.ms=A.ctx.createMediaStreamSource(A.stream);A.ms.connect(A.an);
+    }else{
+      const f=$('file').files[0];if(!f){setSt('Pick a song file first.');return}
+      const el=$('au');el.src=URL.createObjectURL(f);
+      if(!A.el)A.el=A.ctx.createMediaElementSource(el);
+      A.el.connect(A.an);A.el.connect(A.ctx.destination);el.play();
+    }
+    run=true;$('go').textContent='Stop';$('go').classList.add('on');
+    if(mode<13)setMode(13);
+    try{wl=await navigator.wakeLock.request('screen')}catch(e){}
+    requestAnimationFrame(loop);
+  }catch(e){setSt('Audio error: '+e.message+(window.isSecureContext?'':' (page must be https)'))}
+}
+
+function loop(t){
+  if(!run)return;
+  A.an.getFloatFrequencyData(F);
+  const bd=[];let fm=-200;
+  for(let k=0;k<8;k++){
+    let s=0;for(let i=E[k];i<E[k+1];i++)s+=Math.pow(10,F[i]/20);
+    const d=20*Math.log10(s/(E[k+1]-E[k])+1e-9)+k*2.5;   // +2.5 dB per band evens out the natural treble roll-off
+    bd.push(d);if(d>fm)fm=d;
+  }
+  hi=Math.max(hi-0.08,fm,-55);                             // slow auto-gain, never amplifies room noise
+  const rg=85-$('sens').value;
+  for(let k=0;k<8;k++){
+    let x=Math.max(0,Math.min(1,(bd[k]-(hi-rg))/rg));x=Math.pow(x,1.5);
+    if(fm<-80)x=0;
+    lv[k]+=(x-lv[k])*(x>lv[k]?0.85:0.22);                  // fast attack, slower release
+  }
+  let fl=0;for(let i=bs;i<be;i++){const m=Math.pow(10,F[i]/20),d=m-pm[i];if(d>0)fl+=d;pm[i]=m}
+  hist.push(fl);if(hist.length>43)hist.shift();
+  const avg=hist.reduce((a,b)=>a+b,0)/hist.length;
+  if(fl>avg*1.5&&fl>0.002&&t-lastB>230&&fm>-60){beatP=1;lastB=t;$('bt').classList.add('h');setTimeout(()=>$('bt').classList.remove('h'),90)}
+  lv.forEach((v,k)=>bars[k].style.height=Math.max(2,v*100)+'%');
+  if(t-lastTx>=30){
+    lastTx=t;
+    const fr=[86,...lv.map(v=>Math.round(v*255)),beatP];beatP=0;
+    if(mode>=13){const d=+$('dl').value;d?setTimeout(()=>tx(fr,true),d):tx(fr,true)}
+  }
+  requestAnimationFrame(loop);
+}
+</script></body></html>
